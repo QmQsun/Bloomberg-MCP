@@ -232,6 +232,10 @@ class TestParseStudyResponse:
         assert parse_study_response(msg) == []
 
     def test_parse_error_response(self):
+        # A responseError must raise, not masquerade as an empty study result.
+        from bloomberg_mcp.core.responses import BloombergResponseError
+
         msg = MagicMock()
         msg.toPy.return_value = {"responseError": {"message": "Service unavailable"}}
-        assert parse_study_response(msg) == []
+        with pytest.raises(BloombergResponseError, match="Service unavailable"):
+            parse_study_response(msg)
