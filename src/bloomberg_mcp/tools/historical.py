@@ -12,7 +12,7 @@ from ..core.session import BloombergSession
 from ..core.requests import build_historical_data_request
 from ..core.responses import (
     HistoricalData,
-    BloombergCapacityError,
+    BloombergResponseError,
     parse_historical_data_response,
 )
 
@@ -71,17 +71,17 @@ def get_historical_data(
                 session, service, batch, fields, start_date, end_date, periodicity
             )
             all_results.extend(results)
-        except BloombergCapacityError:
+        except BloombergResponseError as exc:
             remaining = securities[i:]
             for ticker in remaining:
                 all_results.append(HistoricalData(
                     security=ticker,
-                    errors=["Bloomberg daily capacity reached — data not fetched"],
+                    errors=[f"Not fetched — {exc}"],
                 ))
             logger.warning(
-                "BDH capacity hit at batch %d/%d. "
+                "BDH response error at batch %d/%d (%s). "
                 "Returned %d ok + %d unfetched.",
-                batch_num, total_batches,
+                batch_num, total_batches, exc,
                 len(all_results) - len(remaining), len(remaining),
             )
             break

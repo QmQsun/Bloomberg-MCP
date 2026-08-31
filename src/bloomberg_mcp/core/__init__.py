@@ -26,6 +26,7 @@ from .validators import (
 from .logging import setup_logging, log_tool_call, ToolCallMetrics
 from .responses import (
     # Exceptions
+    BloombergResponseError,
     BloombergCapacityError,
     # Data types
     SecurityData,
@@ -71,6 +72,7 @@ __all__ = [
     "log_tool_call",
     "ToolCallMetrics",
     # Exceptions
+    "BloombergResponseError",
     "BloombergCapacityError",
     # Data types
     "SecurityData",

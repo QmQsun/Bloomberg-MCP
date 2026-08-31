@@ -10,7 +10,28 @@ import blpapi
 logger = logging.getLogger(__name__)
 
 
-class BloombergCapacityError(Exception):
+class BloombergResponseError(Exception):
+    """Raised when Bloomberg rejects an entire request with a responseError.
+
+    Covers limit holds (e.g. WORKFLOW_REVIEW_NEEDED), permission failures,
+    and any other response-level rejection. Carries the structured error so
+    callers can branch on code/category/subcategory.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        code: Optional[int] = None,
+        category: Optional[str] = None,
+        subcategory: Optional[str] = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.category = category
+        self.subcategory = subcategory
+
+
+class BloombergCapacityError(BloombergResponseError):
     """Raised when Bloomberg daily request capacity is exhausted (code -4001).
 
     Requests will resume after the daily reset (typically midnight ET).
@@ -18,18 +39,35 @@ class BloombergCapacityError(Exception):
     pass
 
 
-def _check_capacity_error(msg: blpapi.Message) -> None:
-    """Detect DAILY_CAPACITY_REACHED and raise BloombergCapacityError."""
-    if not msg.hasElement(blpapi.Name("responseError")):
-        return
-    error_dict = msg.getElement(blpapi.Name("responseError")).toPy()
-    if (error_dict.get("code") == -4001
-            or "DAILY_CAPACITY_REACHED" in str(error_dict.get("subcategory", ""))
-            or "DAILY_CAPACITY_REACHED" in str(error_dict.get("message", ""))):
+def _raise_response_error(error_dict: Dict[str, Any]) -> None:
+    """Raise the typed exception for a responseError payload.
+
+    Daily capacity keeps its dedicated subclass so the circuit breaker's
+    slam-open-with-long-cooldown behavior and batch handling stay targeted.
+    """
+    code = error_dict.get("code")
+    category = str(error_dict.get("category", ""))
+    subcategory = str(error_dict.get("subcategory", ""))
+    message = str(error_dict.get("message", "")).strip()
+    if (code == -4001
+            or "DAILY_CAPACITY_REACHED" in subcategory
+            or "DAILY_CAPACITY_REACHED" in message):
         raise BloombergCapacityError(
             "Bloomberg daily request capacity reached. "
-            "Requests will resume after the daily reset (typically midnight ET)."
+            "Requests will resume after the daily reset (typically midnight ET).",
+            code=code, category=category, subcategory=subcategory,
         )
+    raise BloombergResponseError(
+        f"Bloomberg responseError [{category}/{subcategory}, code {code}]: {message}",
+        code=code, category=category, subcategory=subcategory,
+    )
+
+
+def _check_response_error(msg: blpapi.Message) -> None:
+    """Raise BloombergResponseError if the message carries a responseError."""
+    if not msg.hasElement(blpapi.Name("responseError")):
+        return
+    _raise_response_error(msg.getElement(blpapi.Name("responseError")).toPy())
 
 
 @dataclass
@@ -149,14 +187,12 @@ def parse_reference_data_response(msg: blpapi.Message) -> List[SecurityData]:
 
     Returns:
         List of SecurityData objects, one per security
-    """
-    _check_capacity_error(msg)
-    result = []
 
-    if msg.hasElement(RESPONSE_ERROR):
-        error_msg = str(msg.getElement(RESPONSE_ERROR))
-        logger.error("Reference data response error: %s", error_msg)
-        return result
+    Raises:
+        BloombergResponseError: if the request was rejected outright
+    """
+    _check_response_error(msg)
+    result = []
 
     securities = msg.getElement(SECURITY_DATA)
     num_securities = securities.numValues()
@@ -209,13 +245,12 @@ def parse_historical_data_response(msg: blpapi.Message) -> List[HistoricalData]:
 
     Returns:
         List of HistoricalData objects, one per security
-    """
-    _check_capacity_error(msg)
-    result = []
 
-    if msg.hasElement(RESPONSE_ERROR):
-        logger.error("Historical data response error: %s", msg.getElement(RESPONSE_ERROR))
-        return result
+    Raises:
+        BloombergResponseError: if the request was rejected outright
+    """
+    _check_response_error(msg)
+    result = []
 
     # Historical data response has a single securityData element (not an array)
     # Unlike reference data which has an array of securityData elements
@@ -276,8 +311,7 @@ def parse_intraday_bar_response(msg: blpapi.Message) -> List[IntradayBar]:
     msg_dict = msg.toPy()
 
     if "responseError" in msg_dict:
-        logger.error("Intraday bar response error: %s", msg_dict["responseError"])
-        return result
+        _raise_response_error(msg_dict["responseError"])
 
     if BAR_DATA not in msg_dict:
         return result
@@ -320,8 +354,7 @@ def parse_intraday_tick_response(msg: blpapi.Message) -> List[Dict[str, Any]]:
     msg_dict = msg.toPy()
 
     if "responseError" in msg_dict:
-        logger.error("Intraday tick response error: %s", msg_dict["responseError"])
-        return result
+        _raise_response_error(msg_dict["responseError"])
 
     tick_data = msg_dict.get("tickData", {})
     ticks = tick_data.get("tickData", [])
@@ -347,8 +380,7 @@ def parse_instrument_search_response(msg: blpapi.Message) -> List[Dict[str, Any]
     msg_dict = msg.toPy()
 
     if "responseError" in msg_dict:
-        logger.error("Instrument search response error: %s", msg_dict["responseError"])
-        return result
+        _raise_response_error(msg_dict["responseError"])
 
     results = msg_dict.get("results", [])
     for item in results:
@@ -375,7 +407,7 @@ def parse_field_search_response(msg: blpapi.Message) -> List[Dict[str, Any]]:
     msg_dict = msg.toPy()
 
     if "responseError" in msg_dict:
-        return result
+        _raise_response_error(msg_dict["responseError"])
 
     fields = msg_dict.get("fieldData", [])
     for field_info in fields:
@@ -399,8 +431,7 @@ def parse_field_info_response(msg: blpapi.Message) -> List[Dict[str, Any]]:
     msg_dict = msg.toPy()
 
     if "responseError" in msg_dict:
-        logger.error("Field info response error: %s", msg_dict["responseError"])
-        return result
+        _raise_response_error(msg_dict["responseError"])
 
     fields = msg_dict.get("fieldData", [])
     for field_info in fields:
@@ -487,8 +518,7 @@ def parse_study_response(msg: blpapi.Message) -> List[StudyDataPoint]:
     msg_dict = msg.toPy()
 
     if "responseError" in msg_dict:
-        logger.error("Study response error: %s", msg_dict["responseError"])
-        return result
+        _raise_response_error(msg_dict["responseError"])
 
     # studyData is the array of data points
     study_data = msg_dict.get("studyData", [])

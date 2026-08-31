@@ -12,7 +12,7 @@ from ..core.session import BloombergSession
 from ..core.requests import build_reference_data_request
 from ..core.responses import (
     SecurityData,
-    BloombergCapacityError,
+    BloombergResponseError,
     parse_reference_data_response,
 )
 
@@ -35,8 +35,12 @@ def get_reference_data(
 
     Returns:
         List of SecurityData objects containing field values for each security.
-        If capacity is hit mid-batch, returns partial results with error markers
-        on the remaining securities.
+        If Bloomberg rejects a request mid-batch (capacity, limit hold, etc.),
+        returns partial results with error markers on the remaining securities.
+
+    Raises:
+        BloombergResponseError: single-batch requests propagate response-level
+        rejections instead of returning an empty list.
 
     Note:
         Requests with more than 500 securities are automatically batched.
@@ -63,18 +67,18 @@ def get_reference_data(
         try:
             results = _send_bdp_batch(session, service, batch, fields, overrides)
             all_results.extend(results)
-        except BloombergCapacityError:
+        except BloombergResponseError as exc:
             # Mark all remaining securities (this batch + future batches) as failed
             remaining = securities[i:]
             for ticker in remaining:
                 all_results.append(SecurityData(
                     security=ticker,
-                    errors=["Bloomberg daily capacity reached — data not fetched"],
+                    errors=[f"Not fetched — {exc}"],
                 ))
             logger.warning(
-                "BDP capacity hit at batch %d/%d. "
+                "BDP response error at batch %d/%d (%s). "
                 "Returned %d ok + %d unfetched.",
-                batch_num, total_batches,
+                batch_num, total_batches, exc,
                 len(all_results) - len(remaining), len(remaining),
             )
             break

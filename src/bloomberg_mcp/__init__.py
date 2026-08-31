@@ -58,6 +58,7 @@ from .core import (
     IntradayBar,
     IntradayBarData,
     ScreenResult,
+    BloombergResponseError,
     BloombergCapacityError,
 )
 
@@ -98,6 +99,7 @@ __all__ = [
     # Session management
     "BloombergSession",
     # Exceptions
+    "BloombergResponseError",
     "BloombergCapacityError",
     # Data types
     "SecurityData",

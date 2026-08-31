@@ -69,6 +69,12 @@ from bloomberg_mcp import (
     IntradayBarData,         # Bars collection
     ScreenResult,            # BEQS screen result
 )
+
+# Exceptions — response-level rejections RAISE, they never return empty lists
+from bloomberg_mcp import (
+    BloombergResponseError,  # any responseError (limit holds, permissions, ...)
+    BloombergCapacityError,  # subclass: daily capacity (-4001); breaker slams open
+)
 ```
 
 ### Reference Data (BDP)
