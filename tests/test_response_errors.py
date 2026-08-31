@@ -1,10 +1,10 @@
 """Response-level errors must raise, never silently become empty results.
 
-Regression suite for the WORKFLOW_REVIEW_NEEDED incident: Bloomberg rejected
-every refdata request with a responseError (code -4002, category LIMIT) and
-the parsers logged it and returned [], so tools reported empty data instead
-of the block. Every parser now raises BloombergResponseError; the daily
-capacity case (-4001) keeps its dedicated subclass.
+When Bloomberg rejects an entire request with a responseError (e.g. a
+LIMIT/WORKFLOW_REVIEW_NEEDED hold, code -4002), the parsers used to log it
+and return [] — so tools reported empty data indistinguishable from "no
+data". Every parser now raises BloombergResponseError; the daily capacity
+case (-4001) keeps its dedicated subclass.
 """
 
 import pytest
@@ -22,7 +22,8 @@ from bloomberg_mcp.core.responses import (
     parse_study_response,
 )
 
-# The actual responseError observed during the 2026-08 compliance hold.
+# A real responseError payload as returned by the refdata service during a
+# usage-review hold — the exact shape the parsers must not swallow.
 WORKFLOW_HOLD = {
     "source": "rsfrdsvc1",
     "code": -4002,
